@@ -93,3 +93,41 @@ test_multiple_install_allowed if {
 
 	count(r) == 0
 }
+
+run_input(cmd) := {"Stages": [{"Name": "registry.access.redhat.com/ubi9/ubi-minimal", "Commands": [
+	{
+		"Cmd": "from",
+		"Value": ["registry.access.redhat.com/ubi9/ubi-minimal"],
+	},
+	{
+		"Cmd": "run",
+		"Value": [cmd],
+	},
+]}]}
+
+test_options_before_install_denied if {
+	every cmd in [
+		"microdnf -y install curl",
+		"microdnf --nodocs install -y curl",
+		"microdnf --enablerepo ubi-9-appstream install -y curl",
+		"sudo microdnf install -y curl",
+		"/usr/bin/microdnf install -y curl",
+		"microdnf install -y curl && microdnf clean all && microdnf -y install wget",
+	] {
+		r := deny with input as run_input(cmd)
+		count(r) == 1
+	}
+}
+
+test_options_before_clean_and_other_commands_allowed if {
+	every cmd in [
+		"microdnf install -y curl && microdnf -y clean all",
+		"microdnf --nodocs install -y curl && microdnf clean all",
+		"/usr/bin/microdnf install -y curl && /usr/bin/microdnf clean all",
+		"microdnf update -y && microdnf clean all",
+		"microdnf repolist",
+	] {
+		r := deny with input as run_input(cmd)
+		count(r) == 0
+	}
+}

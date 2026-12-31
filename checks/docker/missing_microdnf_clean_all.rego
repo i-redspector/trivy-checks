@@ -24,33 +24,71 @@ package builtin.dockerfile.DS027
 
 import rego.v1
 
+import data.lib.cmdutil
 import data.lib.docker
 
-install_regex := `(microdnf install)|(microdnf reinstall)`
-
-microdnf_regex := sprintf("%s|(microdnf clean all)", [install_regex])
-
-get_dnf contains output if {
-	run := docker.run[_]
-	arg := run.Value[0]
-
-	regex.match(install_regex, arg)
-
-	not contains_clean_after_dnf(arg)
-	output := {
-		"arg": arg,
-		"cmd": run,
-	}
-}
-
 deny contains res if {
-	output := get_dnf[_]
-	msg := sprintf("'microdnf clean all' is missed: %s", [output.arg])
-	res := result.new(msg, output.cmd)
+	some run in docker.run
+	arg := cmdutil.to_command_string(run.Value)
+	commands := [args | some tokens in sh.parse_commands(arg); args := microdnf_args(tokens)]
+	some i, args in commands
+	is_install(args)
+	not cleaned_after(commands, i)
+	msg := sprintf("'microdnf clean all' is missed: %s", [arg])
+	res := result.new(msg, run)
 }
 
-contains_clean_after_dnf(cmd) if {
-	dnf_commands := regex.find_n(microdnf_regex, cmd, -1)
-
-	dnf_commands[count(dnf_commands) - 1] == "microdnf clean all"
+# microdnf_args returns the arguments after microdnf, also when it is run with sudo
+# or by its path (/usr/bin/microdnf)
+microdnf_args(tokens) := array.slice(tokens, 1, count(tokens)) if {
+	is_microdnf(tokens[0])
 }
+
+microdnf_args(tokens) := array.slice(tokens, 2, count(tokens)) if {
+	tokens[0] == "sudo"
+	is_microdnf(tokens[1])
+}
+
+is_microdnf(token) if token == "microdnf"
+
+is_microdnf(token) if endswith(token, "/microdnf")
+
+install_commands := {"install", "reinstall"}
+
+is_install(args) if positional(args)[0] in install_commands
+
+is_clean_all(args) if {
+	pos := positional(args)
+	pos[0] == "clean"
+	"all" in array.slice(pos, 1, count(pos))
+}
+
+cleaned_after(commands, i) if {
+	some j, args in commands
+	j > i
+	is_clean_all(args)
+}
+
+# options that take their value as the next argument, as in --enablerepo ubi-9-appstream
+options_with_value := {
+	"--config",
+	"--installroot",
+	"--releasever",
+	"--enablerepo",
+	"--disablerepo",
+	"--repo",
+	"--setopt",
+	"--setgroup",
+	"--platform-id",
+}
+
+is_option_value(args, i) if {
+	i > 0
+	args[i - 1] in options_with_value
+}
+
+positional(args) := [arg |
+	some i, arg in args
+	not startswith(arg, "-")
+	not is_option_value(args, i)
+]
